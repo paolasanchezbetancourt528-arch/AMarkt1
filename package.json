@@ -1,0 +1,15 @@
+{
+  "name": "gestor-ventas",
+  "version": "1.0.0",
+  "description": "Gestor de ventas por comisión",
+  "author": "E3",
+  "main": "main.js",
+  "scripts": { "start": "electron .", "dist": "electron-builder --win portable" },
+  "build": {
+    "appId": "cu.gestor.ventas",
+    "productName": "GestorVentas",
+    "files": ["main.js", "index.html"],
+    "win": { "target": "portable", "artifactName": "GestorVentas.exe" }
+  },
+  "devDependencies": { "electron": "^33.2.0", "electron-builder": "^25.1.8" }
+}

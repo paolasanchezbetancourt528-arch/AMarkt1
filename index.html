@@ -1,0 +1,112 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Gestor de Ventas</title>
+<style>
+:root{--bg:#14161c;--c:#1e222b;--b:#2d3340;--t:#e8eaf0;--m:#8b93a7;--a:#4f8cff}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--t);display:flex;height:100vh}
+nav{width:190px;background:var(--c);padding:12px;overflow:auto}nav h2{margin:4px 8px 12px;font-size:16px}
+nav a{display:block;padding:9px 10px;border-radius:8px;cursor:pointer;color:var(--m)}nav a.on,nav a:hover{background:#2a3040;color:var(--t)}
+main{flex:1;padding:20px;overflow:auto}h1{font-size:20px}
+button{background:var(--a);color:#fff;border:0;border-radius:7px;padding:7px 12px;cursor:pointer}button.g{background:#2d3340}
+input,select,textarea{width:100%;background:#12151b;color:var(--t);border:1px solid var(--b);border-radius:7px;padding:7px;font:inherit}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:12px}
+.card img,.ph{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;background:#12151b;display:block;margin-bottom:8px}
+.ph{display:grid;place-items:center;color:var(--m)}
+table{width:100%;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid var(--b);text-align:left}
+.k{font-size:18px;font-weight:600}.m{color:var(--m);font-size:12px}
+#modal{position:fixed;inset:0;background:#000a;display:none;place-items:center}#modal.on{display:grid}
+#box{background:var(--c);border-radius:14px;padding:18px;width:460px;max-height:90vh;overflow:auto}
+label{display:block;margin:8px 0 3px;color:var(--m);font-size:12px}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+</style></head><body>
+<nav id="nav"></nav><main id="main"></main><div id="modal"><div id="box"></div></div>
+<script>
+const fs=require('fs'),path=require('path'),os=require('os'),{shell,clipboard}=require('electron');
+const dir=path.join(os.homedir(),'Documents','GestorVentas'),file=path.join(dir,'datos.json');
+let D={categorias:[],agencias:[],productos:[],grupos:[],plantillas:[],ventas:[],gastos:[]};
+try{Object.assign(D,JSON.parse(fs.readFileSync(file,'utf8')))}catch(e){}
+const save=()=>{fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file,JSON.stringify(D))};
+const $=s=>document.querySelector(s),uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hoy=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const MON=['CUP','USD','MLC'],EST=['pendiente','confirmada','pagada','rechazada'];
+const S={
+categorias:{t:'Categorías',f:[['nombre','Nombre'],['padre','Subcategoría de','ref:categorias']]},
+agencias:{t:'Agencias',f:[['nombre','Nombre'],['pct','Comisión %','number'],['contacto','Contacto'],['pago','Forma y fecha de pago'],['reglas','Condiciones y reglas','area']]},
+productos:{t:'Productos',f:[['portada','Portada','img'],['nombre','Nombre'],['categoria','Categoría','ref:categorias'],['agencia','Agencia','ref:agencias'],['precio','Precio','number'],['moneda','Moneda',MON],['pct','Comisión % (vacío = la de la agencia)','number'],['desc','Descripción','area']]},
+grupos:{t:'Grupos y enlaces',f:[['nombre','Nombre'],['plat','Plataforma',['Facebook','Telegram','WhatsApp','Revolico','Instagram','Otro']],['enlace','Enlace'],['perfil','Perfil que publica'],['categoria','Categoría','ref:categorias'],['reglas','Reglas del grupo','area']]},
+plantillas:{t:'Plantillas',f:[['nombre','Nombre'],['producto','Producto','ref:productos'],['texto','Texto: usa {producto} {precio} {moneda} {desc} {categoria}','area']]},
+ventas:{t:'Ventas',f:[['fecha','Fecha','date'],['producto','Producto','ref:productos'],['cant','Cantidad','number'],['precio','Precio unitario (vacío = el del producto)','number'],['moneda','Moneda',MON],['comision','Comisión (vacío = automática)','number'],['estado','Estado',EST],['cliente','Cliente'],['grupo','Grupo de origen','ref:grupos'],['nota','Nota','area']]},
+gastos:{t:'Gastos',f:[['fecha','Fecha','date'],['concepto','Concepto'],['monto','Monto','number'],['moneda','Moneda',MON]]}};
+const nm=(c,id)=>(D[c].find(x=>x.id==id)||{}).nombre||'';
+const prod=id=>D.productos.find(x=>x.id==id);
+const pctOf=p=>{if(!p)return 0;if(p.pct!==''&&p.pct!=null)return+p.pct;const a=D.agencias.find(x=>x.id==p.agencia);return a?+a.pct||0:0};
+const com=v=>v.comision!==''&&v.comision!=null?+v.comision:(+v.cant||1)*(+v.precio||0)*pctOf(prod(v.producto))/100;
+const val=(f,r)=>{const t=f[2]||'',x=r[f[0]];return t.startsWith('ref:')?nm(t.slice(4),x):x==null?'':x};
+let EK='',DB='panel',DT=null,BK=null,V='panel',Q='',PM=hoy().slice(0,7),ED=null,IMG='';
+function navr(){$('#nav').innerHTML='<h2>📦 Gestor de Ventas</h2>'+[['panel','📊 Panel'],...Object.keys(S).map(k=>[k,S[k].t]),['respaldo','💾 Respaldo']].map(([k,l])=>`<a class="${k==(V=='detalle'?DB:V)?'on':''}" onclick="go('${k}')">${l}</a>`).join('')}
+function go(v){V=v;Q='';navr();render()}
+function render(){const m=$('#main');if(V=='panel')return panel(m);if(V=='detalle')return detalle(m);if(V=='respaldo')return resp(m);
+m.innerHTML=`<div class="row"><h1 style="flex:1;margin:0">${S[V].t}</h1><input style="width:220px" placeholder="Buscar..." value="${esc(Q)}" oninput="Q=this.value;body()"><button onclick="edit()">+ Nuevo</button></div><div id="lst"></div>`;body()}
+function body(){const q=Q.toLowerCase(),L=D[V].filter(r=>!q||S[V].f.map(f=>val(f,r)).join(' ').toLowerCase().includes(q));
+$('#lst').innerHTML=!L.length?'<p class="m">Nada todavía.</p>':V=='productos'?'<div class="grid">'+L.map(card).join('')+'</div>':table(L)}
+const card=(p,mini)=>{const g=D.ventas.filter(v=>v.producto==p.id&&ganada(v));return `<div class="card"><div style="cursor:pointer" onclick="det('productos','${p.id}')">${p.portada?`<img src="${p.portada}">`:'<div class="ph">Sin portada</div>'}<b>${esc(p.nombre)}</b></div><div class="m">${esc(nm('categorias',p.categoria))} · ${esc(nm('agencias',p.agencia))}</div><div>${esc(p.precio||0)} ${esc(p.moneda||'')} · ${pctOf(p)}%</div><div class="m">${g.reduce((a,v)=>a+(+v.cant||1),0)} uds · ${fm(sum(g,com))}</div>${''+`<div class="row" style="margin:8px 0 0"><button class="g" onclick="edit('${p.id}','productos')">Editar</button><button class="g" onclick="del('${p.id}','productos')">Borrar</button></div>`}</div>`};
+function table(L){const C=S[V].f.filter(f=>f[2]!='area'&&f[2]!='img');
+return '<table><tr>'+C.map(f=>`<th>${esc(f[1].split(/[(:]/)[0])}</th>`).join('')+(V=='ventas'?'<th>Comisión</th>':'')+'<th></th></tr>'+L.map(r=>'<tr>'+C.map(f=>`<td>${esc(val(f,r))}</td>`).join('')+(V=='ventas'?`<td>${com(r).toFixed(2)}</td>`:'')+`<td style="white-space:nowrap">${V=='agencias'||V=='categorias'?`<button onclick="det('${V}','${r.id}')">Ver productos</button> `:''}${V=='plantillas'?`<button onclick="cp('${r.id}')">Copiar</button> `:''}${V=='grupos'&&r.enlace?`<button onclick="abrir('${r.id}')">Abrir</button> `:''}<button class="g" onclick="edit('${r.id}')">Editar</button> <button class="g" onclick="del('${r.id}')">✕</button></td></tr>`).join('')+'</table>'}
+function abrir(id){let u=D.grupos.find(x=>x.id==id).enlace.trim();if(!/^https?:/.test(u))u='https://'+u;shell.openExternal(u)}
+function cp(id){const t=D.plantillas.find(x=>x.id==id),p=prod(t.producto)||{};
+const m={producto:p.nombre,precio:p.precio,moneda:p.moneda,desc:p.desc,categoria:nm('categorias',p.categoria)};
+clipboard.writeText((t.texto||'').replace(/\{(\w+)\}/g,(a,k)=>m[k]??''));alert('Texto copiado')}
+function edit(id,tb,pre){EK=tb||V;ED=id||null;const r=id?D[EK].find(x=>x.id==id):Object.assign({},pre||{});IMG=r.portada||'';
+$('#box').innerHTML=`<h3>${id?'Editar':'Nuevo'}</h3>`+S[EK].f.map((f,i)=>{const[k,l,t='']=f;let x=r[k]??'';if(t=='date'&&!x)x=hoy();let c;
+if(t=='area')c=`<textarea id="f${i}" rows="4">${esc(x)}</textarea>`;
+else if(t=='img')c=`<img id="pv" src="${IMG}" style="max-width:100%;max-height:150px;display:${IMG?'block':'none'}"><input type="file" accept="image/*" onchange="pic(this)">`;
+else if(Array.isArray(t)||t.startsWith('ref:')){const A=Array.isArray(t),o=A?t.map(v=>[v,v]):D[t.slice(4)].filter(z=>z.id!=id).map(z=>[z.id,z.nombre]);
+c=`<select id="f${i}">`+(A?'':'<option value=""></option>')+o.map(([v,n])=>`<option value="${esc(v)}" ${v==x?'selected':''}>${esc(n)}</option>`).join('')+'</select>'}
+else c=`<input id="f${i}" type="${t||'text'}" value="${esc(x)}">`;
+return `<label>${esc(l)}</label>${c}`}).join('')+'<div class="row" style="margin-top:14px"><button onclick="ok()">Guardar</button><button class="g" onclick="cerrar()">Cancelar</button></div>';
+$('#modal').classList.add('on')}
+const cerrar=()=>$('#modal').classList.remove('on');
+function pic(i){const f=i.files[0];if(!f)return;const im=new Image();im.onload=()=>{const s=Math.min(1,480/im.width),c=document.createElement('canvas');c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);IMG=c.toDataURL('image/jpeg',.8);$('#pv').src=IMG;$('#pv').style.display='block'};im.src=URL.createObjectURL(f)}
+function ok(){const r=ED?D[EK].find(x=>x.id==ED):{id:uid()};
+S[EK].f.forEach((f,i)=>{r[f[0]]=f[2]=='img'?IMG:$('#f'+i).value});
+if(S[EK].f.some(f=>f[0]=='nombre')&&!r.nombre)return alert('Falta el nombre');
+if(EK=='ventas'){const p=prod(r.producto);if(p&&!r.precio){r.precio=p.precio;r.moneda=p.moneda||r.moneda}if(!r.cant)r.cant=1}
+if(!ED)D[EK].push(r);save();cerrar();render()}
+function del(id,tb){EK=tb||V;if(confirm('¿Borrar?')){D[EK]=D[EK].filter(x=>x.id!=id);save();if(V=='detalle'&&DT.t==EK&&DT.id==id)atras();else render()}}
+const ganada=v=>v.estado=='confirmada'||v.estado=='pagada';
+const sum=(a,fn)=>{const o={};a.forEach(x=>{const k=x.moneda||'CUP';o[k]=(o[k]||0)+fn(x)});return o};
+const fm=o=>Object.keys(o).length?Object.entries(o).map(([k,v])=>v.toFixed(2)+' '+k).join('<br>'):'0';
+const inPM=x=>!PM||(x.fecha||'').startsWith(PM);
+function selPM(){const ms=[...new Set([hoy().slice(0,7),...D.ventas.concat(D.gastos).map(x=>(x.fecha||'').slice(0,7)).filter(Boolean)])].sort().reverse();
+return `<select style="width:160px" onchange="PM=this.value;render()"><option value="">Todo</option>${ms.map(x=>`<option ${x==PM?'selected':''}>${x}</option>`).join('')}</select>`}
+function kpi(VS,GS){const gan=VS.filter(ganada),G=sum(gan,com),kp=[['Ganado (confirmado + pagado)',fm(G)],['Ya cobrado',fm(sum(VS.filter(v=>v.estado=='pagada'),com))],['Pendiente de confirmar',fm(sum(VS.filter(v=>v.estado=='pendiente'),com))],['Ventas / unidades',gan.length+' / '+gan.reduce((a,v)=>a+(+v.cant||1),0)]];
+if(GS){const X=sum(GS,g=>+g.monto||0),N={};[...Object.keys(G),...Object.keys(X)].forEach(k=>N[k]=(G[k]||0)-(X[k]||0));kp.push(['Gastos',fm(X)],['Ganancia neta',fm(N)])}
+return `<div class="grid" style="margin-bottom:14px">${kp.map(([l,h])=>`<div class="card"><div class="m">${l}</div><div class="k">${h}</div></div>`).join('')}</div>`}
+const grp=(t,fn,src,byKey)=>{const o={};src.forEach(v=>{const k=(fn(v)||'(sin dato)')+'¦'+(v.moneda||'CUP');(o[k]=o[k]||{n:0,c:0}).n+=+v.cant||1;o[k].c+=com(v)});
+const R=Object.entries(o).sort((a,b)=>byKey?b[0].localeCompare(a[0]):b[1].c-a[1].c).slice(0,15);
+return `<div class="card"><b>${t}</b><table>`+(R.map(([k,v])=>{const[a,b]=k.split('¦');return `<tr><td>${esc(a)}</td><td>${v.n} uds</td><td>${v.c.toFixed(2)} ${b}</td></tr>`}).join('')||'<tr><td class="m">Sin datos</td></tr>')+'</table></div>'};
+const W='<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))">';
+const pPro=v=>nm('productos',v.producto),pCat=v=>nm('categorias',(prod(v.producto)||{}).categoria),pAg=v=>nm('agencias',(prod(v.producto)||{}).agencia),pGr=v=>nm('grupos',v.grupo);
+function panel(m){const VS=D.ventas.filter(inPM),GS=D.gastos.filter(inPM),gan=VS.filter(ganada);
+m.innerHTML=`<div class="row"><h1 style="flex:1;margin:0">Panel</h1>${selPM()}</div>`+kpi(VS,GS)+W+grp('Por día',v=>v.fecha,gan,1)+grp('Por mes (todo el historial)',v=>(v.fecha||'').slice(0,7),D.ventas.filter(ganada),1)+grp('Por producto',pPro,gan)+grp('Por categoría',pCat,gan)+grp('Por agencia',pAg,gan)+grp('Por grupo',pGr,gan)+'</div>'}
+const cats=id=>{let s=[id],n=1;while(n){n=0;D.categorias.forEach(c=>{if(c.padre&&s.includes(c.padre)&&!s.includes(c.id)){s.push(c.id);n=1}})}return s};
+const prodsDe=(t,id)=>t=='categorias'?D.productos.filter(p=>cats(id).includes(p.categoria)):t=='agencias'?D.productos.filter(p=>p.agencia==id):[prod(id)];
+const ventasDe=(t,id)=>{const ids=prodsDe(t,id).map(p=>p.id);return D.ventas.filter(v=>ids.includes(v.producto))};
+function det(t,id){if(V=='detalle')BK=DT;else{DB=V;BK=null}DT={t,id};V='detalle';navr();render()}
+function atras(){if(BK){DT=BK;BK=null;render()}else go(DB)}
+function detalle(m){const{t,id}=DT,P=prodsDe(t,id),TA=ventasDe(t,id),VS=TA.filter(inPM),gan=VS.filter(ganada),p0=t=='productos'?prod(id):null,T={categorias:'Categoría',agencias:'Agencia',productos:'Producto'}[t];
+let h=`<div class="row"><button class="g" onclick="atras()">← Volver</button><h1 style="flex:1;margin:0">${T}: ${esc(nm(t,id))}</h1>${t=='productos'?'':`<button onclick="edit(null,'productos',{${t=='categorias'?'categoria':'agencia'}:'${id}'})">+ Producto</button>`}<button class="g" onclick="edit('${id}','${t}')">Editar</button><button class="g" onclick="del('${id}','${t}')">Borrar</button>${selPM()}</div>`;
+if(p0)h+=`<div class="row" style="align-items:flex-start">${p0.portada?`<img src="${p0.portada}" style="width:200px;border-radius:10px">`:''}<div><div class="m">${esc(nm('categorias',p0.categoria))} · ${esc(nm('agencias',p0.agencia))}</div><div>${esc(p0.precio||0)} ${esc(p0.moneda||'')} · comisión ${pctOf(p0)}%</div><p>${esc(p0.desc)}</p></div></div>`;
+h+=kpi(VS);
+if(!p0)h+=`<h3>Productos (${P.length})</h3>`+(P.length?'<div class="grid">'+P.map(p=>card(p,1)).join('')+'</div>':'<p class="m">Todavía no hay productos aquí.</p>');
+h+='<h3>Estadísticas</h3>'+W+(p0?'':grp('Por producto',pPro,gan))+(t=='categorias'?grp('Por agencia',pAg,gan):'')+(t=='agencias'?grp('Por categoría',pCat,gan):'')+grp('Por mes (todo el historial)',v=>(v.fecha||'').slice(0,7),TA.filter(ganada),1)+grp('Por grupo',pGr,gan)+(p0?grp('Por día',v=>v.fecha,gan,1):'')+'</div>';
+if(p0)h+='<h3>Historial de ventas</h3><table><tr><th>Fecha</th><th>Cant.</th><th>Precio</th><th>Comisión</th><th>Estado</th><th>Cliente</th></tr>'+VS.slice().sort((a,b)=>(b.fecha||'').localeCompare(a.fecha||'')).slice(0,60).map(v=>`<tr><td>${esc(v.fecha)}</td><td>${esc(v.cant)}</td><td>${esc(v.precio)} ${esc(v.moneda)}</td><td>${com(v).toFixed(2)}</td><td>${esc(v.estado)}</td><td>${esc(v.cliente)}</td></tr>`).join('')+'</table>';
+m.innerHTML=h}
+function resp(m){m.innerHTML=`<h1>Respaldo</h1><p class="m">Tus datos se guardan solos en:<br>${esc(file)}</p><div class="row"><button onclick="expo()">Exportar respaldo</button><button onclick="csv()">Exportar ventas (Excel/CSV)</button></div><label>Importar respaldo (reemplaza todo)</label><input type="file" accept=".json" onchange="impo(this)">`}
+function expo(){const p=path.join(dir,'respaldo-'+hoy()+'.json');save();fs.copyFileSync(file,p);shell.showItemInFolder(p)}
+function csv(){const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"',p=path.join(dir,'ventas-'+hoy()+'.csv');
+const L=['Fecha,Producto,Cantidad,Precio,Moneda,Comisión,Estado,Cliente,Grupo'].concat(D.ventas.map(v=>[v.fecha,nm('productos',v.producto),v.cant,v.precio,v.moneda,com(v).toFixed(2),v.estado,v.cliente,nm('grupos',v.grupo)].map(q).join(',')));
+fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(p,'\uFEFF'+L.join('\n'));shell.showItemInFolder(p)}
+function impo(i){const f=i.files[0];if(!f||!confirm('Esto reemplaza todos los datos actuales. ¿Seguir?'))return;const r=new FileReader();r.onload=()=>{try{D=Object.assign({categorias:[],agencias:[],productos:[],grupos:[],plantillas:[],ventas:[],gastos:[]},JSON.parse(r.result));save();alert('Importado');go('panel')}catch(e){alert('Archivo no válido')}};r.readAsText(f)}
+$('#modal').onclick=e=>{if(e.target.id=='modal')cerrar()};navr();render();
+</script></body></html>
